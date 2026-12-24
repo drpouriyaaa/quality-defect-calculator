@@ -1,0 +1,9 @@
+date,line,part_name,total_inspected,defective_parts,defect_type
+2026-11-20,Injection,Bumper_Front,500,12,Short_Shot
+2026-11-20,Injection,Mirror_Housing,800,6,Sink_Mark
+2026-11-20,Paint_Shop,Bumper_Front,480,18,Dust_Inclusion
+2026-11-20,Blow_Molding,Fuel_Tank_Shell,300,3,Flash_Excess
+2026-11-20,Assembly,Door_Trim,600,9,Clip_Damage
+2026-11-21,Injection,Bumper_Front,520,15,Short_Shot
+2026-11-21,Paint_Shop,Bumper_Front,500,22,Orange_Peel
+2026-11-21,Assembly,Door_Trim,650,4,Scratch

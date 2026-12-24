@@ -1,0 +1,5 @@
+Line,Total_Inspected,Total_Defective,Defect_Rate_Pct,Actual_PPM,Target_PPM,Status
+Injection,1820,33,1.81,18132,15000,WARNING
+Paint_Shop,980,40,4.08,40816,25000,CRITICAL
+Blow_Molding,300,3,1.0,10000,12000,OK
+Assembly,1250,13,1.04,10400,15000,OK
