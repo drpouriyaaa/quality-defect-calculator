@@ -8,6 +8,9 @@ Data lives in quality.db (SQLite) next to this file.
 from __future__ import annotations
 
 import html
+import os
+import sys
+from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
@@ -26,7 +29,23 @@ SEVERITY_FA = {"minor": "جزئی", "major": "عمده", "critical": "بحران
 NAV = ('<nav style="background:#1e3a8a;padding:12px 24px">'
        '<a style="color:#fff;margin-left:18px;text-decoration:none" href="/">داشبورد</a>'
        '<a style="color:#fff;margin-left:18px;text-decoration:none" href="/entry">ثبت بازرسی</a>'
-       '<a style="color:#fff;text-decoration:none" href="/ncr">عدم انطباق‌ها (NCR)</a></nav>')
+       '<a style="color:#fff;margin-left:18px;text-decoration:none" href="/ncr">عدم انطباق‌ها (NCR)</a>'
+       '<a style="color:#fff;text-decoration:none" href="/logout">خروج</a></nav>')
+
+ROLE_FA = {"admin": "مدیر سیستم", "quality": "کارشناس کیفیت",
+           "inspector": "بازرس", "viewer": "مشاهده‌گر"}
+
+
+def login_page(error=""):
+    note = f'<p class="err">{html.escape(error)}</p>' if error else ""
+    return _page("ورود", f"""
+<section class="card" style="max-width:420px;margin:60px auto">
+<h2>ورود به سامانه‌ی کیفیت</h2>{note}
+<form method="post" action="/login"><div class="grid">
+<label>نام کاربری <input name="username" required autocomplete="username"></label>
+<label>رمز عبور <input name="password" type="password" required
+autocomplete="current-password"></label>
+</div><button type="submit">ورود</button></form></section>""")
 
 
 def _page(title, body):
@@ -118,13 +137,43 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):  # keep console clean
         pass
 
-    def _send(self, body, status=200):
+    def _send(self, body, status=200, headers=None):
         data = body.encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Content-Length", str(len(data)))
+        for key, value in (headers or {}).items():
+            self.send_header(key, value)
         self.end_headers()
         self.wfile.write(data)
+
+    def _redirect(self, location, headers=None):
+        self.send_response(303)
+        self.send_header("Location", location)
+        for key, value in (headers or {}).items():
+            self.send_header(key, value)
+        self.end_headers()
+
+    def _session_token(self):
+        cookie = SimpleCookie(self.headers.get("Cookie", ""))
+        morsel = cookie.get("session")
+        return morsel.value if morsel else None
+
+    def _current_user(self, store):
+        return store.user_for_session(self._session_token())
+
+    def _require(self, store, permission):
+        """Return the user, or None after sending login/403 response."""
+        user = self._current_user(store)
+        if user is None:
+            self._redirect("/login")
+            return None
+        if not Store.can(user["role"], permission):
+            self._send(_page("دسترسی ندارید",
+                             "<p>نقش شما اجازه‌ی این کار را نمی‌دهد.</p>"),
+                       403)
+            return None
+        return user
 
     def _form(self):
         length = int(self.headers.get("Content-Length", 0))
@@ -135,7 +184,15 @@ class Handler(BaseHTTPRequestHandler):
         path = urlparse(self.path).path
         store = Store(DB_PATH)
         try:
-            if path == "/":
+            if path == "/login":
+                self._send(login_page())
+            elif path == "/logout":
+                store.delete_session(self._session_token())
+                self._redirect("/login", {
+                    "Set-Cookie": "session=; Path=/; Max-Age=0; HttpOnly"})
+            elif path == "/":
+                if self._require(store, "view") is None:
+                    return
                 rows = store.inspection_rows()
                 if not rows:
                     rows = load_inspection_log("inspection_log.csv")
@@ -145,8 +202,12 @@ class Handler(BaseHTTPRequestHandler):
                 doc = doc.replace("<main>", NAV + "<main>", 1)
                 self._send(doc)
             elif path == "/entry":
+                if self._require(store, "entry") is None:
+                    return
                 self._send(entry_page())
             elif path == "/ncr":
+                if self._require(store, "view") is None:
+                    return
                 self._send(ncr_page(store))
             else:
                 self._send(_page("پیدا نشد", "<p>صفحه پیدا نشد.</p>"), 404)
@@ -158,7 +219,20 @@ class Handler(BaseHTTPRequestHandler):
         form = self._form()
         store = Store(DB_PATH)
         try:
-            if path == "/entry":
+            if path == "/login":
+                user = store.authenticate(form.get("username", ""),
+                                          form.get("password", ""))
+                if user is None:
+                    self._send(login_page("نام کاربری یا رمز عبور نادرست است."),
+                               401)
+                    return
+                token = store.create_session(user["id"])
+                self._redirect("/", {
+                    "Set-Cookie": f"session={token}; Path=/; HttpOnly; "
+                                  "SameSite=Lax; Max-Age=604800"})
+            elif path == "/entry":
+                if self._require(store, "entry") is None:
+                    return
                 try:
                     store.add_inspection(
                         form["date"], form["line"], form["part_name"],
@@ -169,6 +243,8 @@ class Handler(BaseHTTPRequestHandler):
                 except (ValueError, KeyError) as exc:
                     self._send(entry_page(error=f"خطا: {exc}"), 400)
             elif path == "/ncr":
+                if self._require(store, "ncr") is None:
+                    return
                 try:
                     ncr = store.create_ncr(
                         form["line"], form["part_name"], form["defect_type"],
@@ -187,6 +263,29 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main(port=8765):
+    if len(sys.argv) > 1 and sys.argv[1] == "create-user":
+        # python3 server.py create-user USERNAME PASSWORD ROLE
+        _, _, username, password, role = sys.argv
+        store = Store(DB_PATH)
+        try:
+            store.create_user(username, password, role)
+            print(f"User {username} created with role {role}")
+        finally:
+            store.close()
+        return
+    store = Store(DB_PATH)
+    try:
+        if store.user_count() == 0:
+            password = os.environ.get("QUALITY_ADMIN_PASSWORD")
+            if not password:
+                print("No users yet. Create the first admin:\n"
+                      "  python3 server.py create-user admin YOUR_PASSWORD admin\n"
+                      "or set QUALITY_ADMIN_PASSWORD and restart.")
+                return
+            store.create_user("admin", password, "admin")
+            print("Admin user 'admin' created from QUALITY_ADMIN_PASSWORD")
+    finally:
+        store.close()
     server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
     print(f"Quality app running at http://localhost:{port}")
     server.serve_forever()

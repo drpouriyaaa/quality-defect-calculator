@@ -6,8 +6,11 @@ their inputs; NCR status moves only through the allowed workflow.
 
 from __future__ import annotations
 
+import hashlib
+import hmac
+import secrets
 import sqlite3
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 
 NCR_STATUSES = ("open", "under_review", "capa_in_progress",
                 "verification", "closed")
@@ -53,6 +56,19 @@ CREATE TABLE IF NOT EXISTS ncrs (
     due_date TEXT DEFAULT '',
     created_at TEXT DEFAULT CURRENT_TIMESTAMP,
     closed_at TEXT
+);
+CREATE TABLE IF NOT EXISTS users (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    username TEXT UNIQUE NOT NULL,
+    password_hash TEXT NOT NULL,
+    role TEXT NOT NULL DEFAULT 'viewer',
+    active INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS sessions (
+    token_hash TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    expires_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS capa_actions (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -218,6 +234,116 @@ class Store:
             (today,),
         ).fetchall()
         return [dict(r) for r in rows]
+
+    # ---- users & sessions ----------------------------------------------
+    ROLES = ("admin", "quality", "inspector", "viewer")
+    # Minimum role rank for each capability.
+    _RANK = {"viewer": 0, "inspector": 1, "quality": 2, "admin": 3}
+    PERMISSIONS = {
+        "view": "viewer",        # dashboard & reports
+        "entry": "inspector",    # record inspections
+        "ncr": "quality",        # create/manage NCR & CAPA
+        "admin": "admin",        # manage users
+    }
+
+    @classmethod
+    def can(cls, role, permission):
+        needed = cls.PERMISSIONS.get(permission)
+        if needed is None or role not in cls._RANK:
+            return False
+        return cls._RANK[role] >= cls._RANK[needed]
+
+    @staticmethod
+    def _hash_password(password, salt=None):
+        salt = salt or secrets.token_hex(16)
+        digest = hashlib.pbkdf2_hmac(
+            "sha256", password.encode("utf-8"), bytes.fromhex(salt), 200_000)
+        return f"pbkdf2${salt}${digest.hex()}"
+
+    def create_user(self, username, password, role="viewer"):
+        if role not in self.ROLES:
+            raise ValueError(f"role must be one of {self.ROLES}")
+        if not username.strip():
+            raise ValueError("username is required")
+        if len(password) < 8:
+            raise ValueError("password must be at least 8 characters")
+        try:
+            cur = self.conn.execute(
+                "INSERT INTO users (username, password_hash, role)"
+                " VALUES (?, ?, ?)",
+                (username.strip(), self._hash_password(password), role))
+        except sqlite3.IntegrityError:
+            raise ValueError(f"username {username} already exists") from None
+        self.conn.commit()
+        return cur.lastrowid
+
+    def user_count(self):
+        return self.conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]
+
+    def list_users(self):
+        return [dict(r) for r in self.conn.execute(
+            "SELECT id, username, role, active, created_at FROM users"
+            " ORDER BY id").fetchall()]
+
+    def set_user_active(self, user_id, active):
+        self.conn.execute("UPDATE users SET active = ? WHERE id = ?",
+                          (1 if active else 0, user_id))
+        if not active:
+            self.conn.execute("DELETE FROM sessions WHERE user_id = ?",
+                              (user_id,))
+        self.conn.commit()
+
+    def authenticate(self, username, password):
+        """Return the user dict on success, None on bad credentials."""
+        row = self.conn.execute(
+            "SELECT * FROM users WHERE username = ? AND active = 1",
+            (username.strip(),)).fetchone()
+        if row is None:
+            return None
+        _, salt, _ = row["password_hash"].split("$", 2)
+        candidate = self._hash_password(password, salt)
+        if not hmac.compare_digest(candidate, row["password_hash"]):
+            return None
+        return {"id": row["id"], "username": row["username"],
+                "role": row["role"]}
+
+    def create_session(self, user_id, days=7):
+        token = secrets.token_urlsafe(32)
+        token_hash = hashlib.sha256(token.encode()).hexdigest()
+        expires = (datetime.now(timezone.utc)
+                   + timedelta(days=days)).isoformat()
+        self.conn.execute(
+            "INSERT INTO sessions (token_hash, user_id, expires_at)"
+            " VALUES (?, ?, ?)", (token_hash, user_id, expires))
+        self.conn.commit()
+        return token
+
+    def user_for_session(self, token):
+        if not token:
+            return None
+        token_hash = hashlib.sha256(token.encode()).hexdigest()
+        row = self.conn.execute(
+            "SELECT u.id, u.username, u.role, s.expires_at FROM sessions s"
+            " JOIN users u ON u.id = s.user_id"
+            " WHERE s.token_hash = ? AND u.active = 1",
+            (token_hash,)).fetchone()
+        if row is None:
+            return None
+        if datetime.fromisoformat(row["expires_at"]) < \
+                datetime.now(timezone.utc):
+            self.conn.execute("DELETE FROM sessions WHERE token_hash = ?",
+                              (token_hash,))
+            self.conn.commit()
+            return None
+        return {"id": row["id"], "username": row["username"],
+                "role": row["role"]}
+
+    def delete_session(self, token):
+        if token:
+            self.conn.execute(
+                "DELETE FROM sessions WHERE token_hash = ?",
+                (hashlib.sha256(token.encode()).hexdigest(),))
+            self.conn.commit()
 
     def ncr_summary(self):
         counts = {s: 0 for s in NCR_STATUSES}
