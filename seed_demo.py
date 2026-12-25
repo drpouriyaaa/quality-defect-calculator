@@ -108,6 +108,17 @@ def seed(path="demo.db", days=30, seed_value=42):
         store.add_audit_finding(
             audit_id, "برچسب کالیبراسیون کولیس CAL-01 از سررسید گذشته است",
             "7.1.5", "major", (today + timedelta(days=7)).isoformat())
+        cid = store.add_characteristic(
+            "Mirror_Housing", "ضخامت دیواره", "mm", usl=2.7, lsl=2.3,
+            target=2.5)
+        store.add_measurements(
+            cid, [round(rng.gauss(2.53, 0.05), 3) for _ in range(50)],
+            operator="quality")
+        cid2 = store.add_characteristic(
+            "Bumper_Front", "ضخامت رنگ", "µm", usl=60, lsl=30, target=45)
+        store.add_measurements(
+            cid2, [round(rng.gauss(41, 6), 1) for _ in range(50)],
+            operator="quality")
         return store.inspection_rows()
     finally:
         store.close()

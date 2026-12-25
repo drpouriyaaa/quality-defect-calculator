@@ -106,6 +106,22 @@ CREATE TABLE IF NOT EXISTS audit_findings (
     status TEXT NOT NULL DEFAULT 'open',
     due_date TEXT DEFAULT ''
 );
+CREATE TABLE IF NOT EXISTS characteristics (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    part_name TEXT NOT NULL,
+    name TEXT NOT NULL,
+    unit TEXT DEFAULT 'mm',
+    usl REAL,
+    lsl REAL,
+    target REAL
+);
+CREATE TABLE IF NOT EXISTS measurements (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    characteristic_id INTEGER NOT NULL REFERENCES characteristics(id),
+    date TEXT NOT NULL,
+    value REAL NOT NULL,
+    operator TEXT DEFAULT ''
+);
 CREATE TABLE IF NOT EXISTS capa_actions (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     ncr_id INTEGER NOT NULL REFERENCES ncrs(id),
@@ -130,6 +146,40 @@ def _add_months(iso_date, months):
         next_first = date(year, month + 1, 1)
     last_day = (next_first - timedelta(days=1)).day
     return date(year, month, min(d.day, last_day)).isoformat()
+
+
+def _capability(char):
+    """Mean, sample std, Cp/Cpk and out-of-spec share for a characteristic."""
+    values = char["values"]
+    result = {"n": len(values), "mean": None, "std": None,
+              "cp": None, "cpk": None, "out_of_spec_pct": None,
+              "verdict": "داده کافی نیست"}
+    if len(values) < 2:
+        return result
+    mean = sum(values) / len(values)
+    variance = sum((v - mean) ** 2 for v in values) / (len(values) - 1)
+    std = variance ** 0.5
+    result.update(mean=mean, std=std)
+    out = sum(1 for v in values
+              if (char["usl"] is not None and v > char["usl"])
+              or (char["lsl"] is not None and v < char["lsl"]))
+    result["out_of_spec_pct"] = 100.0 * out / len(values)
+    if std > 0:
+        cpu = (char["usl"] - mean) / (3 * std) \
+            if char["usl"] is not None else None
+        cpl = (mean - char["lsl"]) / (3 * std) \
+            if char["lsl"] is not None else None
+        if cpu is not None and cpl is not None:
+            result["cp"] = (char["usl"] - char["lsl"]) / (6 * std)
+            result["cpk"] = min(cpu, cpl)
+        else:
+            result["cpk"] = cpu if cpu is not None else cpl
+    cpk = result["cpk"]
+    if cpk is not None:
+        result["verdict"] = ("عالی" if cpk >= 1.67 else
+                             "قابل قبول" if cpk >= 1.33 else
+                             "مرزی" if cpk >= 1.0 else "ناکافی")
+    return result
 
 
 class Store:
@@ -400,6 +450,51 @@ class Store:
         if cur.rowcount == 0:
             raise ValueError(f"finding {finding_id} not found")
         self.conn.commit()
+
+    # ---- measurement & process capability ------------------------------
+    def add_characteristic(self, part_name, name, unit="mm", usl=None,
+                           lsl=None, target=None):
+        if not part_name.strip() or not name.strip():
+            raise ValueError("part_name and characteristic name are required")
+        if usl is None and lsl is None:
+            raise ValueError("at least one specification limit is required")
+        if usl is not None and lsl is not None and usl <= lsl:
+            raise ValueError("USL must be greater than LSL")
+        cur = self.conn.execute(
+            "INSERT INTO characteristics (part_name, name, unit, usl, lsl,"
+            " target) VALUES (?, ?, ?, ?, ?, ?)",
+            (part_name.strip(), name.strip(), unit, usl, lsl, target))
+        self.conn.commit()
+        return cur.lastrowid
+
+    def list_characteristics(self):
+        chars = []
+        for row in self.conn.execute(
+                "SELECT * FROM characteristics ORDER BY id"):
+            char = dict(row)
+            char["values"] = [r[0] for r in self.conn.execute(
+                "SELECT value FROM measurements"
+                " WHERE characteristic_id = ? ORDER BY id",
+                (char["id"],)).fetchall()]
+            char["capability"] = _capability(char)
+            chars.append(char)
+        return chars
+
+    def add_measurements(self, characteristic_id, values, date_=None,
+                         operator=""):
+        if self.conn.execute(
+                "SELECT 1 FROM characteristics WHERE id = ?",
+                (characteristic_id,)).fetchone() is None:
+            raise ValueError(f"characteristic {characteristic_id} not found")
+        if not values:
+            raise ValueError("at least one measurement value is required")
+        date_ = date_ or date.today().isoformat()
+        self.conn.executemany(
+            "INSERT INTO measurements (characteristic_id, date, value,"
+            " operator) VALUES (?, ?, ?, ?)",
+            [(characteristic_id, date_, float(v), operator) for v in values])
+        self.conn.commit()
+        return len(values)
 
     # ---- users & sessions ----------------------------------------------
     ROLES = ("admin", "quality", "inspector", "viewer")

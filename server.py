@@ -43,6 +43,7 @@ NAV = ('<nav style="background:#1e3a8a;padding:12px 24px">'
        '<a style="color:#fff;margin-left:18px;text-decoration:none" href="/">داشبورد</a>'
        '<a style="color:#fff;margin-left:18px;text-decoration:none" href="/entry">ثبت بازرسی</a>'
        '<a style="color:#fff;margin-left:18px;text-decoration:none" href="/ncr">عدم انطباق‌ها (NCR)</a>'
+       '<a style="color:#fff;margin-left:18px;text-decoration:none" href="/capability">توانایی فرآیند</a>'
        '<a style="color:#fff;margin-left:18px;text-decoration:none" href="/calibration">کالیبراسیون</a>'
        '<a style="color:#fff;margin-left:18px;text-decoration:none" href="/audits">ممیزی‌ها</a>'
        '<a style="color:#fff;margin-left:18px;text-decoration:none" href="/users">مدیریت کاربران</a>'
@@ -310,6 +311,93 @@ def audits_page(store, message="", error=""):
 {sections}""")
 
 
+def _histogram_svg(char):
+    values = char["values"]
+    if len(values) < 2:
+        return ""
+    lo = min(values + [v for v in (char["lsl"],) if v is not None])
+    hi = max(values + [v for v in (char["usl"],) if v is not None])
+    if hi == lo:
+        hi = lo + 1
+    bins = 12
+    width = (hi - lo) / bins
+    counts = [0] * bins
+    for v in values:
+        counts[min(bins - 1, int((v - lo) / width))] += 1
+    peak = max(counts) or 1
+    W, H, pad = 640, 180, 30
+    bars = ""
+    for i, c in enumerate(counts):
+        x = pad + i * (W - 2 * pad) / bins
+        bw = (W - 2 * pad) / bins - 3
+        bh = (H - 2 * pad) * c / peak
+        bars += (f'<rect x="{x:.1f}" y="{H - pad - bh:.1f}" width="{bw:.1f}"'
+                 f' height="{bh:.1f}" fill="#2563eb"/>')
+
+    def x_of(v):
+        return pad + (v - lo) / (hi - lo) * (W - 2 * pad)
+
+    lines = ""
+    for v, label in ((char["lsl"], "LSL"), (char["usl"], "USL")):
+        if v is not None:
+            lines += (f'<line x1="{x_of(v):.1f}" y1="8" x2="{x_of(v):.1f}"'
+                      f' y2="{H - pad}" stroke="#dc2626" stroke-width="2"/>'
+                      f'<text x="{x_of(v):.1f}" y="{H - 8}" font-size="11"'
+                      f' fill="#dc2626" text-anchor="middle">{label} {v}</text>')
+    mean = char["capability"]["mean"]
+    if mean is not None:
+        lines += (f'<line x1="{x_of(mean):.1f}" y1="8" x2="{x_of(mean):.1f}"'
+                  f' y2="{H - pad}" stroke="#16a34a" stroke-dasharray="5,4"/>'
+                  f'<text x="{x_of(mean):.1f}" y="{H - 8}" font-size="11"'
+                  f' fill="#16a34a" text-anchor="middle">میانگین</text>')
+    return (f'<svg viewBox="0 0 {W} {H}" style="width:100%;max-width:680px">'
+            f'{bars}{lines}</svg>')
+
+
+def capability_page(store, message="", error=""):
+    note = (f'<p class="ok">{html.escape(message)}</p>' if message else
+            f'<p class="err">{html.escape(error)}</p>' if error else "")
+    sections = ""
+    for char in store.list_characteristics():
+        cap = char["capability"]
+
+        def fmt(v, digits=3):
+            return "—" if v is None else f"{v:.{digits}f}"
+
+        sections += f"""
+<section class="card"><h3>{html.escape(char["part_name"])} ـ
+{html.escape(char["name"])} ({html.escape(char["unit"])})</h3>
+<p>حدود مشخصه: LSL={fmt(char["lsl"])} · USL={fmt(char["usl"])} ·
+هدف={fmt(char["target"])} · تعداد اندازه‌گیری: {cap["n"]}</p>
+<p>میانگین: <strong>{fmt(cap["mean"])}</strong> ·
+انحراف معیار: {fmt(cap["std"])} ·
+Cp: <strong>{fmt(cap["cp"], 2)}</strong> ·
+Cpk: <strong>{fmt(cap["cpk"], 2)}</strong> ·
+خارج از مشخصه: {fmt(cap["out_of_spec_pct"], 1)}٪ ·
+ارزیابی: <strong>{cap["verdict"]}</strong></p>
+{_histogram_svg(char)}
+<form method="post" action="/capability/measure"><div class="grid">
+<input type="hidden" name="characteristic_id" value="{char["id"]}">
+<label>مقادیر اندازه‌گیری (با فاصله یا ویرگول جدا کنید)
+<input name="values" placeholder="مثل 2.51 2.49 2.52" required></label>
+<label>اپراتور <input name="operator"></label>
+</div><button type="submit">ثبت اندازه‌گیری‌ها</button></form></section>"""
+    return _page("توانایی فرآیند", f"""
+<section class="card"><h2>توانایی فرآیند (Cp/Cpk)</h2>{note}
+<p style="color:#6b7280;font-size:13px">معیار رایج خودروسازی: Cpk حداقل
+۱٫۳۳ قابل قبول و ۱٫۶۷ عالی است. برای نتیجه‌ی معتبر دست‌کم ۳۰ اندازه‌گیری
+ثبت کنید.</p>
+<form method="post" action="/capability"><div class="grid">
+<label>نام قطعه <input name="part_name" required></label>
+<label>مشخصه <input name="name" placeholder="مثل ضخامت دیواره" required></label>
+<label>واحد <input name="unit" value="mm"></label>
+<label>حد بالا USL <input name="usl" type="number" step="any"></label>
+<label>حد پایین LSL <input name="lsl" type="number" step="any"></label>
+<label>هدف <input name="target" type="number" step="any"></label>
+</div><button type="submit">تعریف مشخصه</button></form></section>
+{sections}""")
+
+
 def users_page(store, current_user, message="", error=""):
     note = (f'<p class="ok">{html.escape(message)}</p>' if message else
             f'<p class="err">{html.escape(error)}</p>' if error else "")
@@ -428,6 +516,10 @@ class Handler(BaseHTTPRequestHandler):
                 if user is None:
                     return
                 self._send(users_page(store, user))
+            elif path == "/capability":
+                if self._require(store, "view") is None:
+                    return
+                self._send(capability_page(store))
             elif path == "/calibration":
                 if self._require(store, "view") is None:
                     return
@@ -521,6 +613,32 @@ class Handler(BaseHTTPRequestHandler):
                     except Exception:
                         page = _page("خطا", f"<p>خطا: {html.escape(str(exc))}</p>")
                     self._send(page, 400)
+            elif path in ("/capability", "/capability/measure"):
+                if self._require(store, "entry") is None:
+                    return
+                try:
+                    def num(key):
+                        raw = (form.get(key) or "").strip()
+                        return float(raw) if raw else None
+
+                    if path == "/capability":
+                        store.add_characteristic(
+                            form["part_name"], form["name"],
+                            form.get("unit", "mm"), num("usl"), num("lsl"),
+                            num("target"))
+                        msg = "مشخصه تعریف شد؛ حالا اندازه‌گیری‌ها را ثبت کنید."
+                    else:
+                        raw = form["values"].replace(",", " ").replace(
+                            "،", " ")
+                        values = [float(v) for v in raw.split()]
+                        count = store.add_measurements(
+                            int(form["characteristic_id"]), values,
+                            operator=form.get("operator", ""))
+                        msg = f"{count} اندازه‌گیری ثبت شد."
+                    self._send(capability_page(store, message=msg))
+                except (ValueError, KeyError) as exc:
+                    self._send(capability_page(store, error=f"خطا: {exc}"),
+                               400)
             elif path in ("/calibration", "/calibration/record"):
                 if self._require(store, "ncr") is None:
                     return
