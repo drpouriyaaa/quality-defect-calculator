@@ -151,6 +151,8 @@ def main(argv=None):
                         help="print an ISO 2859-1 sampling plan and exit")
     parser.add_argument("--level", default="II",
                         help="inspection level for --aql (I, II, III, S1-S4)")
+    parser.add_argument("--dashboard", metavar="PATH",
+                        help="also write the Persian quality dashboard HTML")
     args = parser.parse_args(argv)
 
     if args.aql:
@@ -182,6 +184,11 @@ def main(argv=None):
         with open(args.spc, mode="w", encoding="utf-8") as spc_file:
             spc_file.write(render_spc_html(rows))
         print(f"[SUCCESS] SPC p-chart report written to '{args.spc}'")
+    if args.dashboard:
+        from dashboard import render_dashboard
+        with open(args.dashboard, mode="w", encoding="utf-8") as dash_file:
+            dash_file.write(render_dashboard(rows, overall, line_rows, pareto_rows))
+        print(f"[SUCCESS] Persian dashboard written to '{args.dashboard}'")
     export_report(line_rows, args.output)
     print(f"\n[SUCCESS] Summary report exported to '{args.output}'")
     print("================================================================\n")
