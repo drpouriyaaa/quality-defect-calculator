@@ -25,6 +25,19 @@ STATUS_FA = {
     "verification": "راستی‌آزمایی", "closed": "بسته‌شده",
 }
 SEVERITY_FA = {"minor": "جزئی", "major": "عمده", "critical": "بحرانی"}
+DISPOSITION_FA = {
+    "": "— تعیین نشده —", "use_as_is": "مصرف همان‌طور که هست",
+    "rework": "دوباره‌کاری", "repair": "تعمیر", "scrap": "اسقاط",
+    "return_to_supplier": "برگشت به تأمین‌کننده",
+    "sort_100": "جداسازی ۱۰۰٪",
+}
+NEXT_STATUSES = {
+    "open": ("under_review", "closed"),
+    "under_review": ("capa_in_progress", "closed"),
+    "capa_in_progress": ("verification",),
+    "verification": ("closed", "capa_in_progress"),
+    "closed": ("open",),
+}
 
 NAV = ('<nav style="background:#1e3a8a;padding:12px 24px">'
        '<a style="color:#fff;margin-left:18px;text-decoration:none" href="/">داشبورد</a>'
@@ -104,7 +117,7 @@ def ncr_page(store, message="", error=""):
     rows = ""
     for ncr in store.list_ncrs():
         rows += (
-            f'<tr><td>{html.escape(ncr["number"])}</td>'
+            f'<tr><td><a href="/ncr/{ncr["id"]}">{html.escape(ncr["number"])}</a></td>'
             f'<td>{html.escape(LINE_FA.get(ncr["line"], ncr["line"]))}</td>'
             f'<td>{html.escape(ncr["part_name"])}</td>'
             f'<td>{html.escape(DEFECT_FA.get(ncr["defect_type"], ncr["defect_type"]))}</td>'
@@ -132,6 +145,61 @@ def ncr_page(store, message="", error=""):
 <label>سررسید <input name="due_date" type="date"></label>
 <label>توضیح <input name="description"></label>
 </div><button type="submit">ثبت NCR</button></form></section>""")
+
+
+def ncr_detail_page(store, ncr_id, message="", error=""):
+    ncr = store.get_ncr(ncr_id)
+    note = (f'<p class="ok">{html.escape(message)}</p>' if message else
+            f'<p class="err">{html.escape(error)}</p>' if error else "")
+    action_rows = ""
+    for act in ncr["actions"]:
+        state = f'انجام‌شده ({html.escape(act["done_date"] or "")})' \
+            if act["done"] else "در جریان"
+        complete = "" if act["done"] else f"""
+<form method="post" action="/ncr/{ncr_id}/capa-complete">
+<input type="hidden" name="action_id" value="{act["id"]}">
+<button type="submit" style="margin:0;padding:6px 14px">انجام شد</button></form>"""
+        action_rows += (
+            f'<tr><td>{html.escape(act["action"])}</td>'
+            f'<td>{html.escape(act["owner"] or "—")}</td>'
+            f'<td>{html.escape(act["due_date"] or "—")}</td>'
+            f'<td>{state}</td><td>{complete}</td></tr>')
+    next_options = {s: STATUS_FA[s] for s in NEXT_STATUSES[ncr["status"]]}
+    return _page(ncr["number"], f"""
+<section class="card"><h2>{html.escape(ncr["number"])}</h2>{note}
+<p>خط: {html.escape(LINE_FA.get(ncr["line"], ncr["line"]))} ·
+قطعه: {html.escape(ncr["part_name"])} ·
+عیب: {html.escape(DEFECT_FA.get(ncr["defect_type"], ncr["defect_type"]))} ·
+شدت: {SEVERITY_FA.get(ncr["severity"], ncr["severity"])} ·
+تعداد درگیر: {ncr["quantity_affected"]}</p>
+<p>وضعیت: <strong>{STATUS_FA.get(ncr["status"], ncr["status"])}</strong> ·
+مسئول: {html.escape(ncr["owner"] or "—")} ·
+سررسید: {html.escape(ncr["due_date"] or "—")} ·
+تعیین تکلیف: {DISPOSITION_FA.get(ncr["disposition"] or "", ncr["disposition"])}</p>
+<p>توضیح: {html.escape(ncr["description"] or "—")}</p>
+<p>علت ریشه‌ای: {html.escape(ncr["root_cause"] or "— هنوز ثبت نشده —")}</p>
+</section>
+<section class="card"><h2>تغییر وضعیت و تعیین تکلیف</h2>
+<form method="post" action="/ncr/{ncr_id}/status"><div class="grid">
+<label>وضعیت بعدی <select name="status">{_options(next_options)}</select></label>
+<label>تعیین تکلیف <select name="disposition">
+{_options(DISPOSITION_FA, ncr["disposition"] or "")}</select></label>
+<label>علت ریشه‌ای <input name="root_cause"
+value="{html.escape(ncr["root_cause"] or "", quote=True)}"></label>
+</div><button type="submit">ثبت</button></form>
+<p style="color:#6b7280;font-size:13px">بستن NCR بدون علت ریشه‌ای یا با
+اقدام اصلاحی ناتمام ممکن نیست.</p></section>
+<section class="card"><h2>اقدام‌های اصلاحی (CAPA)</h2>
+<table><thead><tr><th>اقدام</th><th>مسئول</th><th>سررسید</th>
+<th>وضعیت</th><th></th></tr></thead>
+<tbody>{action_rows or '<tr><td colspan="5">هنوز اقدامی ثبت نشده است.</td></tr>'}</tbody>
+</table>
+<form method="post" action="/ncr/{ncr_id}/capa"><div class="grid">
+<label>اقدام اصلاحی <input name="action" required></label>
+<label>مسئول <input name="owner"></label>
+<label>سررسید <input name="due_date" type="date"></label>
+</div><button type="submit">افزودن اقدام</button></form></section>
+<p><a href="/ncr">← بازگشت به فهرست عدم انطباق‌ها</a></p>""")
 
 
 def users_page(store, current_user, message="", error=""):
@@ -252,6 +320,14 @@ class Handler(BaseHTTPRequestHandler):
                 if user is None:
                     return
                 self._send(users_page(store, user))
+            elif path.startswith("/ncr/") and path[5:].isdigit():
+                if self._require(store, "view") is None:
+                    return
+                try:
+                    self._send(ncr_detail_page(store, int(path[5:])))
+                except ValueError:
+                    self._send(_page("پیدا نشد",
+                                     "<p>این عدم انطباق پیدا نشد.</p>"), 404)
             else:
                 self._send(_page("پیدا نشد", "<p>صفحه پیدا نشد.</p>"), 404)
         finally:
@@ -299,6 +375,36 @@ class Handler(BaseHTTPRequestHandler):
                         store, message=f'{ncr["number"]} ثبت شد.'))
                 except (ValueError, KeyError) as exc:
                     self._send(ncr_page(store, error=f"خطا: {exc}"), 400)
+            elif path.startswith("/ncr/"):
+                if self._require(store, "ncr") is None:
+                    return
+                parts = path.strip("/").split("/")
+                try:
+                    ncr_id = int(parts[1])
+                    if parts[2] == "status":
+                        store.set_ncr_status(
+                            ncr_id, form["status"],
+                            root_cause=form.get("root_cause") or None,
+                            disposition=form.get("disposition") or None)
+                        msg = "وضعیت به‌روز شد."
+                    elif parts[2] == "capa":
+                        store.add_capa_action(
+                            ncr_id, form["action"], form.get("owner", ""),
+                            form.get("due_date", ""))
+                        msg = "اقدام اصلاحی اضافه شد."
+                    elif parts[2] == "capa-complete":
+                        store.complete_capa_action(int(form["action_id"]))
+                        msg = "اقدام اصلاحی انجام‌شده ثبت شد."
+                    else:
+                        raise ValueError("مسیر نامعتبر است.")
+                    self._send(ncr_detail_page(store, ncr_id, message=msg))
+                except (ValueError, KeyError, IndexError) as exc:
+                    try:
+                        page = ncr_detail_page(store, int(parts[1]),
+                                               error=f"خطا: {exc}")
+                    except Exception:
+                        page = _page("خطا", f"<p>خطا: {html.escape(str(exc))}</p>")
+                    self._send(page, 400)
             elif path in ("/users", "/users/role", "/users/toggle",
                           "/users/password"):
                 user = self._require(store, "admin")
