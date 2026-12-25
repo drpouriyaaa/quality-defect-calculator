@@ -1,5 +1,24 @@
+"""Quality report generator.
+
+Reads inspection_log.csv, computes overall and per-line quality metrics
+(PPM, DPMO, sigma level, first-pass yield, Pareto) using quality_core,
+prints a report and exports quality_summary_report.csv.
+"""
+
+import argparse
 import csv
+import sys
 from collections import defaultdict
+
+from quality_core import (
+    defect_rate_pct,
+    dpmo,
+    first_pass_yield,
+    pareto,
+    ppm,
+    ppm_status,
+    sigma_level,
+)
 
 INPUT_FILE = "inspection_log.csv"
 OUTPUT_FILE = "quality_summary_report.csv"
@@ -10,91 +29,137 @@ TARGET_PPM = {
     "Blow_Molding": 12000,
     "Assembly": 15000,
 }
+DEFAULT_TARGET_PPM = 20000
 
 
-def get_status(actual_ppm, target_ppm):
-    if actual_ppm <= target_ppm:
-        return "OK"
-    elif actual_ppm <= target_ppm * 1.25:
-        return "WARNING"
-    else:
-        return "CRITICAL"
+def load_inspection_log(path):
+    """Load and validate inspection rows; fail loudly on bad data."""
+    rows = []
+    with open(path, mode="r", encoding="utf-8") as file:
+        reader = csv.DictReader(file)
+        required = {"date", "line", "part_name", "total_inspected",
+                    "defective_parts", "defect_type"}
+        missing = required - set(reader.fieldnames or [])
+        if missing:
+            raise ValueError(f"missing columns in {path}: {sorted(missing)}")
+        for line_no, row in enumerate(reader, start=2):
+            try:
+                inspected = int(row["total_inspected"])
+                defective = int(row["defective_parts"])
+            except (TypeError, ValueError):
+                raise ValueError(f"row {line_no}: counts must be integers") from None
+            if inspected <= 0 or defective < 0 or defective > inspected:
+                raise ValueError(
+                    f"row {line_no}: defective ({defective}) must be between "
+                    f"0 and inspected ({inspected})"
+                )
+            rows.append({
+                "date": row["date"],
+                "line": row["line"],
+                "part_name": row["part_name"],
+                "inspected": inspected,
+                "defective": defective,
+                "defect_type": row["defect_type"],
+            })
+    if not rows:
+        raise ValueError(f"no inspection rows found in {path}")
+    return rows
 
 
-total_inspected = 0
-total_defective = 0
-line_stats = defaultdict(lambda: {"inspected": 0, "defective": 0})
-defect_counts = defaultdict(int)
+def build_report(rows, opportunities_per_unit=1):
+    total_inspected = sum(r["inspected"] for r in rows)
+    total_defective = sum(r["defective"] for r in rows)
 
-with open(INPUT_FILE, mode="r", encoding="utf-8") as file:
-    reader = csv.DictReader(file)
-    for row in reader:
-        inspected = int(row["total_inspected"])
-        defective = int(row["defective_parts"])
-        line = row["line"]
-        defect_type = row["defect_type"]
+    line_stats = defaultdict(lambda: {"inspected": 0, "defective": 0})
+    defect_counts = defaultdict(int)
+    for r in rows:
+        line_stats[r["line"]]["inspected"] += r["inspected"]
+        line_stats[r["line"]]["defective"] += r["defective"]
+        defect_counts[r["defect_type"]] += r["defective"]
 
-        total_inspected += inspected
-        total_defective += defective
+    overall_dpmo = dpmo(total_defective, total_inspected, opportunities_per_unit)
+    overall = {
+        "inspected": total_inspected,
+        "defective": total_defective,
+        "defect_rate_pct": defect_rate_pct(total_defective, total_inspected),
+        "ppm": ppm(total_defective, total_inspected),
+        "dpmo": overall_dpmo,
+        "sigma": sigma_level(overall_dpmo) if overall_dpmo > 0 else None,
+        "fpy_pct": first_pass_yield(total_defective, total_inspected) * 100,
+    }
 
-        line_stats[line]["inspected"] += inspected
-        line_stats[line]["defective"] += defective
-        defect_counts[defect_type] += defective
+    line_rows = []
+    for line, data in sorted(line_stats.items()):
+        actual_ppm = ppm(data["defective"], data["inspected"])
+        target = TARGET_PPM.get(line, DEFAULT_TARGET_PPM)
+        line_rows.append({
+            "Line": line,
+            "Total_Inspected": data["inspected"],
+            "Total_Defective": data["defective"],
+            "Defect_Rate_Pct": round(defect_rate_pct(data["defective"], data["inspected"]), 2),
+            "Actual_PPM": round(actual_ppm),
+            "Target_PPM": target,
+            "Status": ppm_status(actual_ppm, target),
+        })
 
-overall_rate = (total_defective / total_inspected) * 100
-overall_ppm = (total_defective / total_inspected) * 1_000_000
+    return overall, line_rows, pareto(defect_counts)
 
-print("\n==================== OVERALL QUALITY REPORT ====================")
-print(f"Total Inspected : {total_inspected}")
-print(f"Total Defective : {total_defective}")
-print(f"Defect Rate     : {overall_rate:.2f}%")
-print(f"Overall PPM     : {overall_ppm:,.0f}")
 
-print("\n---------------- LINE PERFORMANCE & ALERTS ---------------------")
-report_rows = []
-for line, data in line_stats.items():
-    actual_ppm = (data["defective"] / data["inspected"]) * 1_000_000
-    rate = (data["defective"] / data["inspected"]) * 100
-    target = TARGET_PPM.get(line, 20000)
-    status = get_status(actual_ppm, target)
+def print_report(overall, line_rows, pareto_rows, opportunities_per_unit):
+    print("\n==================== OVERALL QUALITY REPORT ====================")
+    print(f"Total Inspected : {overall['inspected']}")
+    print(f"Total Defective : {overall['defective']}")
+    print(f"Defect Rate     : {overall['defect_rate_pct']:.2f}%")
+    print(f"Overall PPM     : {overall['ppm']:,.0f}")
+    print(f"DPMO            : {overall['dpmo']:,.0f} "
+          f"({opportunities_per_unit} opportunit"
+          f"{'y' if opportunities_per_unit == 1 else 'ies'}/unit)")
+    if overall["sigma"] is not None:
+        print(f"Sigma Level     : {overall['sigma']:.2f}")
+    print(f"First Pass Yield: {overall['fpy_pct']:.2f}%")
 
-    print(
-        f"{line:<14} | Actual PPM: {actual_ppm:>7,.0f} | Target: {target:>6,} | Status: {status}"
-    )
+    print("\n---------------- LINE PERFORMANCE & ALERTS ---------------------")
+    for row in line_rows:
+        print(f"{row['Line']:<14} | Actual PPM: {row['Actual_PPM']:>7,} | "
+              f"Target: {row['Target_PPM']:>6,} | Status: {row['Status']}")
 
-    report_rows.append({
-        "Line": line,
-        "Total_Inspected": data["inspected"],
-        "Total_Defective": data["defective"],
-        "Defect_Rate_Pct": round(rate, 2),
-        "Actual_PPM": round(actual_ppm),
-        "Target_PPM": target,
-        "Status": status,
-    })
+    print("\n---------------- PARETO ANALYSIS (80/20 RULE) ------------------")
+    for row in pareto_rows:
+        print(f"{row['defect']:<18} | Count: {row['count']:<3} | "
+              f"Share: {row['share_pct']:>5.1f}% | "
+              f"Cum. Share: {row['cumulative_pct']:>5.1f}%")
 
-print("\n---------------- PARETO ANALYSIS (80/20 RULE) ------------------")
-sorted_defects = sorted(defect_counts.items(), key=lambda x: x[1], reverse=True)
-cumulative_share = 0.0
-for defect, count in sorted_defects:
-    share = (count / total_defective) * 100
-    cumulative_share += share
-    print(
-        f"{defect:<18} | Count: {count:<3} | Share: {share:>5.1f}% | Cum. Share: {cumulative_share:>5.1f}%"
-    )
 
-with open(OUTPUT_FILE, mode="w", newline="", encoding="utf-8") as out_file:
-    fieldnames = [
-        "Line",
-        "Total_Inspected",
-        "Total_Defective",
-        "Defect_Rate_Pct",
-        "Actual_PPM",
-        "Target_PPM",
-        "Status",
-    ]
-    writer = csv.DictWriter(out_file, fieldnames=fieldnames)
-    writer.writeheader()
-    writer.writerows(report_rows)
+def export_report(line_rows, path):
+    fieldnames = ["Line", "Total_Inspected", "Total_Defective",
+                  "Defect_Rate_Pct", "Actual_PPM", "Target_PPM", "Status"]
+    with open(path, mode="w", newline="", encoding="utf-8") as out_file:
+        writer = csv.DictWriter(out_file, fieldnames=fieldnames)
+        writer.writeheader()
+        writer.writerows(line_rows)
 
-print(f"\n[SUCCESS] Summary report exported to '{OUTPUT_FILE}'")
-print("================================================================\n")
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="Industrial quality report")
+    parser.add_argument("--input", default=INPUT_FILE)
+    parser.add_argument("--output", default=OUTPUT_FILE)
+    parser.add_argument("--opportunities", type=float, default=1,
+                        help="defect opportunities per unit for DPMO (default 1)")
+    args = parser.parse_args(argv)
+
+    try:
+        rows = load_inspection_log(args.input)
+        overall, line_rows, pareto_rows = build_report(rows, args.opportunities)
+    except (OSError, ValueError) as exc:
+        print(f"[ERROR] {exc}", file=sys.stderr)
+        return 1
+
+    print_report(overall, line_rows, pareto_rows, args.opportunities)
+    export_report(line_rows, args.output)
+    print(f"\n[SUCCESS] Summary report exported to '{args.output}'")
+    print("================================================================\n")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
