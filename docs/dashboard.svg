@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="675" viewBox="0 0 1200 675" font-family="Segoe UI, Arial, sans-serif">
+<rect width="1200" height="675" fill="#f4f6f8"/>
+<rect width="1200" height="64" fill="#1e3a5f"/>
+<text x="36" y="42" font-size="26" font-weight="700" fill="#fff">KeyfiatPro — Industrial QA/QC Dashboard</text>
+<text x="1164" y="42" font-size="15" fill="#cbd5e1" text-anchor="end">30-day demo · 4 lines · 260 records</text>
+<rect x="36" y="88" width="262" height="104" rx="12" fill="#fff" stroke="#e2e8f0"/>
+<text x="58" y="122" font-size="15" fill="#64748b">Overall PPM</text>
+<text x="58" y="166" font-size="34" font-weight="700" fill="#1e3a5f">20,323</text>
+<rect x="318" y="88" width="262" height="104" rx="12" fill="#fff" stroke="#e2e8f0"/>
+<text x="340" y="122" font-size="15" fill="#64748b">Sigma level</text>
+<text x="340" y="166" font-size="34" font-weight="700" fill="#1e3a5f">3.55</text>
+<rect x="600" y="88" width="262" height="104" rx="12" fill="#fff" stroke="#e2e8f0"/>
+<text x="622" y="122" font-size="15" fill="#64748b">First-pass yield</text>
+<text x="622" y="166" font-size="34" font-weight="700" fill="#1e3a5f">97.97%</text>
+<rect x="882" y="88" width="262" height="104" rx="12" fill="#fff" stroke="#e2e8f0"/>
+<text x="904" y="122" font-size="15" fill="#64748b">Open NCRs</text>
+<text x="904" y="166" font-size="34" font-weight="700" fill="#1e3a5f">2 (1 overdue)</text>
+<rect x="36" y="216" width="700" height="300" rx="12" fill="#fff" stroke="#e2e8f0"/>
+<text x="60" y="252" font-size="18" font-weight="700" fill="#1e293b">Line PPM vs target</text>
+<text x="60" y="308" font-size="15" fill="#334155">Paint Shop</text>
+<rect x="230" y="292" width="417" height="20" rx="5" fill="#dc2626"/>
+<line x1="469" y1="288" x2="469" y2="316" stroke="#0f172a" stroke-width="2"/>
+<text x="657" y="308" font-size="14" font-weight="600" fill="#dc2626">43,631 · CRITICAL</text>
+<text x="60" y="364" font-size="15" fill="#334155">Injection Molding</text>
+<rect x="230" y="348" width="164" height="20" rx="5" fill="#d97706"/>
+<line x1="373" y1="344" x2="373" y2="372" stroke="#0f172a" stroke-width="2"/>
+<text x="404" y="364" font-size="14" font-weight="600" fill="#d97706">17,198 · WARNING</text>
+<text x="60" y="420" font-size="15" fill="#334155">Assembly</text>
+<rect x="230" y="404" width="110" height="20" rx="5" fill="#16a34a"/>
+<line x1="373" y1="400" x2="373" y2="428" stroke="#0f172a" stroke-width="2"/>
+<text x="350" y="420" font-size="14" font-weight="600" fill="#16a34a">11,496 · OK</text>
+<text x="60" y="476" font-size="15" fill="#334155">Blow Molding</text>
+<rect x="230" y="460" width="102" height="20" rx="5" fill="#16a34a"/>
+<line x1="345" y1="456" x2="345" y2="484" stroke="#0f172a" stroke-width="2"/>
+<text x="342" y="476" font-size="14" font-weight="600" fill="#16a34a">10,705 · OK</text>
+<text x="60" y="500" font-size="12" fill="#64748b">Black tick = PPM target</text>
+<rect x="760" y="216" width="404" height="300" rx="12" fill="#fff" stroke="#e2e8f0"/>
+<text x="784" y="252" font-size="18" font-weight="700" fill="#1e293b">Pareto — top defects</text>
+<text x="784" y="297" font-size="14" fill="#334155">Scratch</text>
+<rect x="920" y="282" width="174" height="18" rx="4" fill="#2563eb"/>
+<text x="1102" y="297" font-size="13" fill="#334155">21.7%</text>
+<text x="784" y="341" font-size="14" fill="#334155">Orange Peel</text>
+<rect x="920" y="326" width="147" height="18" rx="4" fill="#2563eb"/>
+<text x="1075" y="341" font-size="13" fill="#334155">18.4%</text>
+<text x="784" y="385" font-size="14" fill="#334155">Short Shot</text>
+<rect x="920" y="370" width="122" height="18" rx="4" fill="#2563eb"/>
+<text x="1050" y="385" font-size="13" fill="#334155">15.2%</text>
+<text x="784" y="429" font-size="14" fill="#334155">Dust Inclusion</text>
+<rect x="920" y="414" width="101" height="18" rx="4" fill="#2563eb"/>
+<text x="1029" y="429" font-size="13" fill="#334155">12.6%</text>
+<text x="784" y="473" font-size="14" fill="#334155">Flash Excess</text>
+<rect x="920" y="458" width="78" height="18" rx="4" fill="#2563eb"/>
+<text x="1006" y="473" font-size="13" fill="#334155">9.8%</text>
+<rect x="36" y="540" width="1128" height="100" rx="12" fill="#fff7ed" stroke="#fed7aa"/>
+<text x="60" y="578" font-size="17" font-weight="700" fill="#9a3412">Story in the demo data</text>
+<text x="60" y="608" font-size="15" fill="#7c2d12">Paint-shop PPM climbed to 43,631 in the last week; paint-thickness Cpk is 0.54; two NCRs are in corrective action.</text>
+</svg>

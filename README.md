@@ -16,6 +16,8 @@ action stands.
 ![Dependencies](https://img.shields.io/badge/dependencies-none-success)
 ![License](https://img.shields.io/badge/license-proprietary-lightgrey)
 
+![KeyfiatPro dashboard](docs/dashboard.svg)
+
 ## Why it exists
 
 In many supplier factories, inspection results live in disconnected
