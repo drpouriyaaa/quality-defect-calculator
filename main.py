@@ -145,6 +145,8 @@ def main(argv=None):
     parser.add_argument("--output", default=OUTPUT_FILE)
     parser.add_argument("--opportunities", type=float, default=1,
                         help="defect opportunities per unit for DPMO (default 1)")
+    parser.add_argument("--spc", metavar="PATH",
+                        help="also write an SPC p-chart HTML report to PATH")
     args = parser.parse_args(argv)
 
     try:
@@ -155,6 +157,11 @@ def main(argv=None):
         return 1
 
     print_report(overall, line_rows, pareto_rows, args.opportunities)
+    if args.spc:
+        from spc_report import render_spc_html
+        with open(args.spc, mode="w", encoding="utf-8") as spc_file:
+            spc_file.write(render_spc_html(rows))
+        print(f"[SUCCESS] SPC p-chart report written to '{args.spc}'")
     export_report(line_rows, args.output)
     print(f"\n[SUCCESS] Summary report exported to '{args.output}'")
     print("================================================================\n")
