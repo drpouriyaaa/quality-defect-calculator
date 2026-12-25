@@ -1,4 +1,6 @@
-# quality-defect-calculator
+# کیفیت‌پرو (KeyfiatPro)
+
+Industrial QA/QC product by Pouria — formerly `quality-defect-calculator`.
 
 Industrial QA/QC product in the making: defect rates, PPM vs target with
 alerts, DPMO, sigma level, first-pass yield, Pareto analysis, SPC p-charts,

@@ -40,7 +40,7 @@ def login_page(error=""):
     note = f'<p class="err">{html.escape(error)}</p>' if error else ""
     return _page("ورود", f"""
 <section class="card" style="max-width:420px;margin:60px auto">
-<h2>ورود به سامانه‌ی کیفیت</h2>{note}
+<h2>ورود به کیفیت‌پرو</h2>{note}
 <form method="post" action="/login"><div class="grid">
 <label>نام کاربری <input name="username" required autocomplete="username"></label>
 <label>رمز عبور <input name="password" type="password" required

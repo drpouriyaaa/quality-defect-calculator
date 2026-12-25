@@ -219,7 +219,7 @@ def render_dashboard(rows, overall, line_rows, pareto_rows):
     return f"""<!DOCTYPE html>
 <html lang="fa" dir="rtl"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>داشبورد تضمین و کنترل کیفیت</title>
+<title>کیفیت‌پرو | داشبورد تضمین و کنترل کیفیت</title>
 <style>
 *{{box-sizing:border-box}}
 body{{font-family:Tahoma,system-ui,sans-serif;margin:0;background:#f3f4f6;color:#111827}}
@@ -249,7 +249,7 @@ border-radius:8px;font-family:inherit}}
 padding:9px 22px;font-family:inherit;cursor:pointer}}
 .aql-result{{font-size:16px;font-weight:600;color:#1e3a8a;margin:16px 0 0}}
 </style></head><body>
-<header><h1>داشبورد تضمین و کنترل کیفیت صنعتی</h1>
+<header><h1>کیفیت‌پرو</h1>
 <p>دوره‌ی داده: {dates[0]} تا {dates[-1]} · {len(rows)} رکورد بازرسی</p></header>
 <main>
 <section class="card"><div class="kpis">{kpi_html}</div></section>
