@@ -147,7 +147,27 @@ def main(argv=None):
                         help="defect opportunities per unit for DPMO (default 1)")
     parser.add_argument("--spc", metavar="PATH",
                         help="also write an SPC p-chart HTML report to PATH")
+    parser.add_argument("--aql", nargs=2, metavar=("LOT_SIZE", "AQL"),
+                        help="print an ISO 2859-1 sampling plan and exit")
+    parser.add_argument("--level", default="II",
+                        help="inspection level for --aql (I, II, III, S1-S4)")
     args = parser.parse_args(argv)
+
+    if args.aql:
+        from aql import sampling_plan
+        try:
+            plan = sampling_plan(int(args.aql[0]), float(args.aql[1]), args.level)
+        except ValueError as exc:
+            print(f"[ERROR] {exc}", file=sys.stderr)
+            return 1
+        print(f"Lot {plan['lot_size']:,}, Level {plan['level']}, "
+              f"AQL {plan['aql']}: code {plan['code_letter']}"
+              + (f" -> {plan['resolved_code_letter']}"
+                 if plan["resolved_code_letter"] != plan["code_letter"] else "")
+              + f", sample {plan['sample_size']:,}"
+              + (" (100% inspection)" if plan["inspect_all"] else "")
+              + f", accept <= {plan['accept']}, reject >= {plan['reject']}")
+        return 0
 
     try:
         rows = load_inspection_log(args.input)
