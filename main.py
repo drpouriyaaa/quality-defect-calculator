@@ -153,6 +153,10 @@ def main(argv=None):
                         help="inspection level for --aql (I, II, III, S1-S4)")
     parser.add_argument("--dashboard", metavar="PATH",
                         help="also write the Persian quality dashboard HTML")
+    parser.add_argument("--excel", metavar="PATH",
+                        help="also write a Persian Excel (.xlsx) report")
+    parser.add_argument("--pdf", metavar="PATH",
+                        help="also write a one-page PDF quality report")
     args = parser.parse_args(argv)
 
     if args.aql:
@@ -189,6 +193,16 @@ def main(argv=None):
         with open(args.dashboard, mode="w", encoding="utf-8") as dash_file:
             dash_file.write(render_dashboard(rows, overall, line_rows, pareto_rows))
         print(f"[SUCCESS] Persian dashboard written to '{args.dashboard}'")
+    if args.excel:
+        from reports import export_excel
+        export_excel(args.excel, rows, overall, line_rows, pareto_rows)
+        print(f"[SUCCESS] Excel report written to '{args.excel}'")
+    if args.pdf:
+        from reports import write_pdf
+        dates = sorted({r["date"] for r in rows})
+        write_pdf(args.pdf, overall, line_rows, pareto_rows,
+                  period=f"Period: {dates[0]} to {dates[-1]}")
+        print(f"[SUCCESS] PDF report written to '{args.pdf}'")
     export_report(line_rows, args.output)
     print(f"\n[SUCCESS] Summary report exported to '{args.output}'")
     print("================================================================\n")
