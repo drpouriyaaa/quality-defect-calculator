@@ -43,6 +43,8 @@ NAV = ('<nav style="background:#1e3a8a;padding:12px 24px">'
        '<a style="color:#fff;margin-left:18px;text-decoration:none" href="/">داشبورد</a>'
        '<a style="color:#fff;margin-left:18px;text-decoration:none" href="/entry">ثبت بازرسی</a>'
        '<a style="color:#fff;margin-left:18px;text-decoration:none" href="/ncr">عدم انطباق‌ها (NCR)</a>'
+       '<a style="color:#fff;margin-left:18px;text-decoration:none" href="/calibration">کالیبراسیون</a>'
+       '<a style="color:#fff;margin-left:18px;text-decoration:none" href="/audits">ممیزی‌ها</a>'
        '<a style="color:#fff;margin-left:18px;text-decoration:none" href="/users">مدیریت کاربران</a>'
        '<a style="color:#fff;text-decoration:none" href="/logout">خروج</a></nav>')
 
@@ -202,6 +204,112 @@ value="{html.escape(ncr["root_cause"] or "", quote=True)}"></label>
 <p><a href="/ncr">← بازگشت به فهرست عدم انطباق‌ها</a></p>""")
 
 
+RESULT_FA = {"pass": "قبول", "fail": "مردود", "adjusted": "تنظیم و قبول"}
+AUDIT_STATUS_FA = {"planned": "برنامه‌ریزی‌شده", "in_progress": "در جریان",
+                   "completed": "انجام‌شده"}
+
+
+def calibration_page(store, message="", error=""):
+    from datetime import date as _date
+    today = _date.today().isoformat()
+    alerts = store.calibration_alerts()
+    note = (f'<p class="ok">{html.escape(message)}</p>' if message else
+            f'<p class="err">{html.escape(error)}</p>' if error else "")
+    rows = ""
+    for inst in store.list_instruments():
+        if inst["status"] != "in_service":
+            state = '<span class="err">خارج از سرویس</span>'
+        elif inst["next_due"] and inst["next_due"] < today:
+            state = '<span class="err">سررسید گذشته</span>'
+        elif inst in alerts["due_soon"]:
+            state = '<span style="color:#d97706">نزدیک سررسید</span>'
+        else:
+            state = '<span class="ok">معتبر</span>'
+        rows += f"""
+<tr><td>{html.escape(inst["code"])}</td><td>{html.escape(inst["name"])}</td>
+<td>{html.escape(inst["location"] or "—")}</td>
+<td>{inst["interval_months"]} ماه</td>
+<td>{html.escape(inst["last_calibrated"] or "—")}</td>
+<td>{html.escape(inst["next_due"] or "—")}</td><td>{state}</td>
+<td><form method="post" action="/calibration/record" style="display:flex;gap:6px">
+<input type="hidden" name="instrument_id" value="{inst["id"]}">
+<input name="date" type="date" required>
+<select name="result">{_options(RESULT_FA)}</select>
+<button type="submit" style="margin:0;padding:6px 14px">ثبت کالیبراسیون</button>
+</form></td></tr>"""
+    return _page("کالیبراسیون", f"""
+<section class="card"><h2>کالیبراسیون تجهیزات اندازه‌گیری</h2>{note}
+<p>سررسید گذشته: <strong>{len(alerts["overdue"])}</strong> ·
+نزدیک سررسید (۳۰ روز آینده): <strong>{len(alerts["due_soon"])}</strong></p>
+<table><thead><tr><th>کد</th><th>نام تجهیز</th><th>محل</th><th>دوره</th>
+<th>آخرین کالیبراسیون</th><th>سررسید بعدی</th><th>وضعیت</th>
+<th>ثبت کالیبراسیون جدید</th></tr></thead>
+<tbody>{rows or '<tr><td colspan="8">هنوز تجهیزی ثبت نشده است.</td></tr>'}</tbody>
+</table></section>
+<section class="card"><h2>تجهیز جدید</h2>
+<form method="post" action="/calibration"><div class="grid">
+<label>کد تجهیز <input name="code" required></label>
+<label>نام تجهیز <input name="name" required></label>
+<label>محل استقرار <input name="location"></label>
+<label>دوره‌ی کالیبراسیون (ماه) <input name="interval_months" type="number"
+min="1" value="12" required></label>
+<label>تاریخ آخرین کالیبراسیون <input name="last_calibrated" type="date"></label>
+</div><button type="submit">ثبت تجهیز</button></form></section>""")
+
+
+def audits_page(store, message="", error=""):
+    note = (f'<p class="ok">{html.escape(message)}</p>' if message else
+            f'<p class="err">{html.escape(error)}</p>' if error else "")
+    sections = ""
+    for audit in store.list_audits():
+        finding_rows = ""
+        for f in audit["findings"]:
+            close = "" if f["status"] == "closed" else f"""
+<form method="post" action="/audits/finding-close">
+<input type="hidden" name="finding_id" value="{f["id"]}">
+<button type="submit" style="margin:0;padding:6px 14px">بستن</button></form>"""
+            finding_rows += (
+                f'<tr><td>{html.escape(f["clause"] or "—")}</td>'
+                f'<td>{html.escape(f["finding"])}</td>'
+                f'<td>{SEVERITY_FA.get(f["severity"], f["severity"])}</td>'
+                f'<td>{html.escape(f["due_date"] or "—")}</td>'
+                f'<td>{"باز" if f["status"] == "open" else "بسته‌شده"}</td>'
+                f'<td>{close}</td></tr>')
+        sections += f"""
+<section class="card"><h3>{html.escape(audit["title"])}</h3>
+<p>{html.escape(audit["standard"])} · حوزه: {html.escape(audit["area"] or "—")} ·
+ممیز: {html.escape(audit["auditor"] or "—")} ·
+تاریخ برنامه: {html.escape(audit["planned_date"] or "—")} ·
+وضعیت: <strong>{AUDIT_STATUS_FA.get(audit["status"], audit["status"])}</strong> ·
+یافته‌ی باز: {audit["open_findings"]}</p>
+<table><thead><tr><th>بند استاندارد</th><th>یافته</th><th>شدت</th>
+<th>سررسید</th><th>وضعیت</th><th></th></tr></thead>
+<tbody>{finding_rows or '<tr><td colspan="6">یافته‌ای ثبت نشده است.</td></tr>'}</tbody>
+</table>
+<form method="post" action="/audits/finding"><div class="grid">
+<input type="hidden" name="audit_id" value="{audit["id"]}">
+<label>بند استاندارد <input name="clause" placeholder="مثل 7.1.5"></label>
+<label>یافته <input name="finding" required></label>
+<label>شدت <select name="severity">{_options(SEVERITY_FA)}</select></label>
+<label>سررسید اقدام <input name="due_date" type="date"></label>
+</div><button type="submit">افزودن یافته</button></form>
+<form method="post" action="/audits/status" style="display:flex;gap:6px;margin-top:10px">
+<input type="hidden" name="audit_id" value="{audit["id"]}">
+<select name="status">{_options(AUDIT_STATUS_FA, audit["status"])}</select>
+<button type="submit" style="margin:0;padding:6px 14px">ثبت وضعیت ممیزی</button>
+</form></section>"""
+    return _page("ممیزی‌ها", f"""
+<section class="card"><h2>ممیزی‌ها</h2>{note}
+<form method="post" action="/audits"><div class="grid">
+<label>عنوان ممیزی <input name="title" required></label>
+<label>استاندارد <input name="standard" value="ISO 9001"></label>
+<label>حوزه / فرآیند <input name="area"></label>
+<label>ممیز <input name="auditor"></label>
+<label>تاریخ برنامه <input name="planned_date" type="date"></label>
+</div><button type="submit">برنامه‌ریزی ممیزی</button></form></section>
+{sections}""")
+
+
 def users_page(store, current_user, message="", error=""):
     note = (f'<p class="ok">{html.escape(message)}</p>' if message else
             f'<p class="err">{html.escape(error)}</p>' if error else "")
@@ -320,6 +428,14 @@ class Handler(BaseHTTPRequestHandler):
                 if user is None:
                     return
                 self._send(users_page(store, user))
+            elif path == "/calibration":
+                if self._require(store, "view") is None:
+                    return
+                self._send(calibration_page(store))
+            elif path == "/audits":
+                if self._require(store, "view") is None:
+                    return
+                self._send(audits_page(store))
             elif path.startswith("/ncr/") and path[5:].isdigit():
                 if self._require(store, "view") is None:
                     return
@@ -405,6 +521,56 @@ class Handler(BaseHTTPRequestHandler):
                     except Exception:
                         page = _page("خطا", f"<p>خطا: {html.escape(str(exc))}</p>")
                     self._send(page, 400)
+            elif path in ("/calibration", "/calibration/record"):
+                if self._require(store, "ncr") is None:
+                    return
+                try:
+                    if path == "/calibration":
+                        store.add_instrument(
+                            form["code"], form["name"],
+                            form.get("location", ""),
+                            int(form.get("interval_months") or 12),
+                            form.get("last_calibrated", ""))
+                        msg = f'تجهیز {form["code"]} ثبت شد.'
+                    else:
+                        store.record_calibration(
+                            int(form["instrument_id"]), form["date"],
+                            form.get("result", "pass"),
+                            form.get("certificate", ""),
+                            form.get("performed_by", ""))
+                        msg = "کالیبراسیون ثبت و سررسید بعدی محاسبه شد."
+                    self._send(calibration_page(store, message=msg))
+                except (ValueError, KeyError) as exc:
+                    self._send(calibration_page(store, error=f"خطا: {exc}"),
+                               400)
+            elif path in ("/audits", "/audits/status", "/audits/finding",
+                          "/audits/finding-close"):
+                if self._require(store, "ncr") is None:
+                    return
+                try:
+                    if path == "/audits":
+                        store.create_audit(
+                            form["title"], form.get("standard", "ISO 9001"),
+                            form.get("area", ""), form.get("auditor", ""),
+                            form.get("planned_date", ""))
+                        msg = "ممیزی برنامه‌ریزی شد."
+                    elif path == "/audits/status":
+                        store.set_audit_status(int(form["audit_id"]),
+                                               form["status"])
+                        msg = "وضعیت ممیزی به‌روز شد."
+                    elif path == "/audits/finding":
+                        store.add_audit_finding(
+                            int(form["audit_id"]), form["finding"],
+                            form.get("clause", ""),
+                            form.get("severity", "minor"),
+                            form.get("due_date", ""))
+                        msg = "یافته‌ی ممیزی ثبت شد."
+                    else:
+                        store.close_audit_finding(int(form["finding_id"]))
+                        msg = "یافته بسته شد."
+                    self._send(audits_page(store, message=msg))
+                except (ValueError, KeyError) as exc:
+                    self._send(audits_page(store, error=f"خطا: {exc}"), 400)
             elif path in ("/users", "/users/role", "/users/toggle",
                           "/users/password"):
                 user = self._require(store, "admin")

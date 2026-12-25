@@ -70,6 +70,42 @@ CREATE TABLE IF NOT EXISTS sessions (
     user_id INTEGER NOT NULL REFERENCES users(id),
     expires_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS instruments (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    code TEXT UNIQUE NOT NULL,
+    name TEXT NOT NULL,
+    location TEXT DEFAULT '',
+    interval_months INTEGER NOT NULL DEFAULT 12 CHECK (interval_months > 0),
+    last_calibrated TEXT DEFAULT '',
+    next_due TEXT DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'in_service'
+);
+CREATE TABLE IF NOT EXISTS calibrations (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    instrument_id INTEGER NOT NULL REFERENCES instruments(id),
+    date TEXT NOT NULL,
+    result TEXT NOT NULL DEFAULT 'pass',
+    certificate TEXT DEFAULT '',
+    performed_by TEXT DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS audits (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    title TEXT NOT NULL,
+    standard TEXT DEFAULT 'ISO 9001',
+    area TEXT DEFAULT '',
+    auditor TEXT DEFAULT '',
+    planned_date TEXT DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'planned'
+);
+CREATE TABLE IF NOT EXISTS audit_findings (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    audit_id INTEGER NOT NULL REFERENCES audits(id),
+    clause TEXT DEFAULT '',
+    finding TEXT NOT NULL,
+    severity TEXT NOT NULL DEFAULT 'minor',
+    status TEXT NOT NULL DEFAULT 'open',
+    due_date TEXT DEFAULT ''
+);
 CREATE TABLE IF NOT EXISTS capa_actions (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     ncr_id INTEGER NOT NULL REFERENCES ncrs(id),
@@ -80,6 +116,20 @@ CREATE TABLE IF NOT EXISTS capa_actions (
     done_date TEXT
 );
 """
+
+
+def _add_months(iso_date, months):
+    d = date.fromisoformat(iso_date)
+    total = d.year * 12 + (d.month - 1) + months
+    year, month = divmod(total, 12)
+    month += 1
+    # Clamp day to the target month's length.
+    if month == 12:
+        next_first = date(year + 1, 1, 1)
+    else:
+        next_first = date(year, month + 1, 1)
+    last_day = (next_first - timedelta(days=1)).day
+    return date(year, month, min(d.day, last_day)).isoformat()
 
 
 class Store:
@@ -234,6 +284,122 @@ class Store:
             (today,),
         ).fetchall()
         return [dict(r) for r in rows]
+
+    # ---- calibration -----------------------------------------------------
+    def add_instrument(self, code, name, location="", interval_months=12,
+                       last_calibrated=""):
+        if interval_months <= 0:
+            raise ValueError("interval_months must be positive")
+        next_due = _add_months(last_calibrated, interval_months) \
+            if last_calibrated else ""
+        try:
+            cur = self.conn.execute(
+                "INSERT INTO instruments (code, name, location,"
+                " interval_months, last_calibrated, next_due)"
+                " VALUES (?, ?, ?, ?, ?, ?)",
+                (code.strip(), name.strip(), location, interval_months,
+                 last_calibrated, next_due))
+        except sqlite3.IntegrityError:
+            raise ValueError(f"instrument code {code} already exists") from None
+        self.conn.commit()
+        return cur.lastrowid
+
+    def list_instruments(self):
+        return [dict(r) for r in self.conn.execute(
+            "SELECT * FROM instruments ORDER BY next_due, code").fetchall()]
+
+    def record_calibration(self, instrument_id, date_, result="pass",
+                           certificate="", performed_by=""):
+        row = self.conn.execute(
+            "SELECT * FROM instruments WHERE id = ?",
+            (instrument_id,)).fetchone()
+        if row is None:
+            raise ValueError(f"instrument {instrument_id} not found")
+        if result not in ("pass", "fail", "adjusted"):
+            raise ValueError("result must be pass, fail or adjusted")
+        self.conn.execute(
+            "INSERT INTO calibrations (instrument_id, date, result,"
+            " certificate, performed_by) VALUES (?, ?, ?, ?, ?)",
+            (instrument_id, date_, result, certificate, performed_by))
+        status = "out_of_service" if result == "fail" else "in_service"
+        self.conn.execute(
+            "UPDATE instruments SET last_calibrated = ?, next_due = ?,"
+            " status = ? WHERE id = ?",
+            (date_, _add_months(date_, row["interval_months"]), status,
+             instrument_id))
+        self.conn.commit()
+
+    def calibration_alerts(self, today=None, warn_days=30):
+        today = today or date.today().isoformat()
+        limit = (date.fromisoformat(today)
+                 + timedelta(days=warn_days)).isoformat()
+        overdue, due_soon = [], []
+        for inst in self.list_instruments():
+            if not inst["next_due"] or inst["status"] != "in_service":
+                continue
+            if inst["next_due"] < today:
+                overdue.append(inst)
+            elif inst["next_due"] <= limit:
+                due_soon.append(inst)
+        return {"overdue": overdue, "due_soon": due_soon}
+
+    # ---- audits ----------------------------------------------------------
+    def create_audit(self, title, standard="ISO 9001", area="",
+                     auditor="", planned_date=""):
+        if not title.strip():
+            raise ValueError("audit title is required")
+        cur = self.conn.execute(
+            "INSERT INTO audits (title, standard, area, auditor,"
+            " planned_date) VALUES (?, ?, ?, ?, ?)",
+            (title.strip(), standard, area, auditor, planned_date))
+        self.conn.commit()
+        return cur.lastrowid
+
+    def list_audits(self):
+        audits = []
+        for row in self.conn.execute(
+                "SELECT * FROM audits ORDER BY planned_date, id DESC"):
+            audit = dict(row)
+            audit["findings"] = [dict(r) for r in self.conn.execute(
+                "SELECT * FROM audit_findings WHERE audit_id = ? ORDER BY id",
+                (audit["id"],)).fetchall()]
+            audit["open_findings"] = sum(
+                1 for f in audit["findings"] if f["status"] == "open")
+            audits.append(audit)
+        return audits
+
+    def set_audit_status(self, audit_id, status):
+        if status not in ("planned", "in_progress", "completed"):
+            raise ValueError("invalid audit status")
+        cur = self.conn.execute(
+            "UPDATE audits SET status = ? WHERE id = ?", (status, audit_id))
+        if cur.rowcount == 0:
+            raise ValueError(f"audit {audit_id} not found")
+        self.conn.commit()
+
+    def add_audit_finding(self, audit_id, finding, clause="",
+                          severity="minor", due_date=""):
+        if severity not in SEVERITIES:
+            raise ValueError(f"severity must be one of {SEVERITIES}")
+        if not finding.strip():
+            raise ValueError("finding text is required")
+        if self.conn.execute("SELECT 1 FROM audits WHERE id = ?",
+                             (audit_id,)).fetchone() is None:
+            raise ValueError(f"audit {audit_id} not found")
+        cur = self.conn.execute(
+            "INSERT INTO audit_findings (audit_id, clause, finding,"
+            " severity, due_date) VALUES (?, ?, ?, ?, ?)",
+            (audit_id, clause, finding.strip(), severity, due_date))
+        self.conn.commit()
+        return cur.lastrowid
+
+    def close_audit_finding(self, finding_id):
+        cur = self.conn.execute(
+            "UPDATE audit_findings SET status = 'closed' WHERE id = ?",
+            (finding_id,))
+        if cur.rowcount == 0:
+            raise ValueError(f"finding {finding_id} not found")
+        self.conn.commit()
 
     # ---- users & sessions ----------------------------------------------
     ROLES = ("admin", "quality", "inspector", "viewer")

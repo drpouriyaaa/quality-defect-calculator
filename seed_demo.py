@@ -93,6 +93,21 @@ def seed(path="demo.db", days=30, seed_value=42):
             "کسری تزریق در قالب ۳", owner="quality",
             due_date=(today - timedelta(days=1)).isoformat(),
             date_=(today - timedelta(days=6)).isoformat())
+        store.add_instrument("CAL-01", "کولیس دیجیتال ۱۵۰ میلی‌متر",
+                             "آزمایشگاه کیفیت", 12,
+                             (today - timedelta(days=380)).isoformat())
+        store.add_instrument("CAL-02", "میکرومتر ۲۵ میلی‌متر",
+                             "خط تزریق", 12,
+                             (today - timedelta(days=350)).isoformat())
+        store.add_instrument("CAL-03", "ضخامت‌سنج رنگ",
+                             "رنگ‌کاری", 6,
+                             (today - timedelta(days=60)).isoformat())
+        audit_id = store.create_audit(
+            "ممیزی داخلی فرآیند تزریق", "IATF 16949", "تزریق پلاستیک",
+            "quality", (today + timedelta(days=10)).isoformat())
+        store.add_audit_finding(
+            audit_id, "برچسب کالیبراسیون کولیس CAL-01 از سررسید گذشته است",
+            "7.1.5", "major", (today + timedelta(days=7)).isoformat())
         return store.inspection_rows()
     finally:
         store.close()
