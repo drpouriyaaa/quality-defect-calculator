@@ -27,6 +27,17 @@ def main(port: int = 8765) -> None:
     import server  # imported after QUALITY_DB is set
 
     server.DB_PATH = os.environ["QUALITY_DB"]
+    from store import Store
+
+    store = Store(server.DB_PATH)
+    try:
+        if store.user_count() == 0:
+            password = os.environ.get("QUALITY_ADMIN_PASSWORD", "admin1234")
+            store.create_user("admin", password, "admin")
+            print("کاربر مدیر ساخته شد: admin "
+                  "(رمز پیش‌فرض را از مدیریت کاربران عوض کنید)")
+    finally:
+        store.close()
     httpd = ThreadingHTTPServer(("127.0.0.1", port), server.Handler)
     url = f"http://localhost:{port}"
     print(f"کیفیت‌پرو در حال اجراست: {url}")
