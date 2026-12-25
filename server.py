@@ -30,6 +30,7 @@ NAV = ('<nav style="background:#1e3a8a;padding:12px 24px">'
        '<a style="color:#fff;margin-left:18px;text-decoration:none" href="/">داشبورد</a>'
        '<a style="color:#fff;margin-left:18px;text-decoration:none" href="/entry">ثبت بازرسی</a>'
        '<a style="color:#fff;margin-left:18px;text-decoration:none" href="/ncr">عدم انطباق‌ها (NCR)</a>'
+       '<a style="color:#fff;margin-left:18px;text-decoration:none" href="/users">مدیریت کاربران</a>'
        '<a style="color:#fff;text-decoration:none" href="/logout">خروج</a></nav>')
 
 ROLE_FA = {"admin": "مدیر سیستم", "quality": "کارشناس کیفیت",
@@ -133,6 +134,43 @@ def ncr_page(store, message="", error=""):
 </div><button type="submit">ثبت NCR</button></form></section>""")
 
 
+def users_page(store, current_user, message="", error=""):
+    note = (f'<p class="ok">{html.escape(message)}</p>' if message else
+            f'<p class="err">{html.escape(error)}</p>' if error else "")
+    rows = ""
+    for user in store.list_users():
+        me = " (شما)" if user["id"] == current_user["id"] else ""
+        active_fa = "فعال" if user["active"] else "غیرفعال"
+        toggle = "غیرفعال‌کردن" if user["active"] else "فعال‌کردن"
+        rows += f"""
+<tr><td>{html.escape(user["username"])}{me}</td>
+<td><form method="post" action="/users/role" style="display:flex;gap:6px">
+<input type="hidden" name="user_id" value="{user["id"]}">
+<select name="role">{_options(ROLE_FA, user["role"])}</select>
+<button type="submit" style="margin:0;padding:6px 14px">ثبت نقش</button></form></td>
+<td>{active_fa}</td>
+<td><form method="post" action="/users/toggle">
+<input type="hidden" name="user_id" value="{user["id"]}">
+<button type="submit" style="margin:0;padding:6px 14px">{toggle}</button></form></td>
+<td><form method="post" action="/users/password" style="display:flex;gap:6px">
+<input type="hidden" name="user_id" value="{user["id"]}">
+<input name="password" type="password" placeholder="رمز جدید" required>
+<button type="submit" style="margin:0;padding:6px 14px">تغییر رمز</button></form></td></tr>"""
+    return _page("مدیریت کاربران", f"""
+<section class="card"><h2>مدیریت کاربران</h2>{note}
+<table><thead><tr><th>نام کاربری</th><th>نقش</th><th>وضعیت</th>
+<th>فعال/غیرفعال</th><th>بازنشانی رمز</th></tr></thead>
+<tbody>{rows}</tbody></table>
+<p style="color:#6b7280;font-size:13px">غیرفعال‌کردن کاربر یا تغییر رمز او،
+نشست‌های فعالش را همان لحظه باطل می‌کند.</p></section>
+<section class="card"><h2>کاربر جدید</h2>
+<form method="post" action="/users"><div class="grid">
+<label>نام کاربری <input name="username" required></label>
+<label>رمز عبور (حداقل ۸ نویسه) <input name="password" type="password" required></label>
+<label>نقش <select name="role">{_options(ROLE_FA, "inspector")}</select></label>
+</div><button type="submit">ساختن کاربر</button></form></section>""")
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):  # keep console clean
         pass
@@ -209,6 +247,11 @@ class Handler(BaseHTTPRequestHandler):
                 if self._require(store, "view") is None:
                     return
                 self._send(ncr_page(store))
+            elif path == "/users":
+                user = self._require(store, "admin")
+                if user is None:
+                    return
+                self._send(users_page(store, user))
             else:
                 self._send(_page("پیدا نشد", "<p>صفحه پیدا نشد.</p>"), 404)
         finally:
@@ -256,6 +299,49 @@ class Handler(BaseHTTPRequestHandler):
                         store, message=f'{ncr["number"]} ثبت شد.'))
                 except (ValueError, KeyError) as exc:
                     self._send(ncr_page(store, error=f"خطا: {exc}"), 400)
+            elif path in ("/users", "/users/role", "/users/toggle",
+                          "/users/password"):
+                user = self._require(store, "admin")
+                if user is None:
+                    return
+                try:
+                    if path == "/users":
+                        store.create_user(form["username"], form["password"],
+                                          form.get("role", "viewer"))
+                        msg = f'کاربر {form["username"]} ساخته شد.'
+                    else:
+                        target_id = int(form["user_id"])
+                        target = next((u for u in store.list_users()
+                                       if u["id"] == target_id), None)
+                        if target is None:
+                            raise ValueError("کاربر پیدا نشد.")
+                        last_admin = (target["role"] == "admin"
+                                      and target["active"]
+                                      and store.active_admin_count() <= 1)
+                        if path == "/users/toggle":
+                            if target_id == user["id"]:
+                                raise ValueError(
+                                    "نمی‌توانید خودتان را غیرفعال کنید.")
+                            if last_admin and target["active"]:
+                                raise ValueError(
+                                    "آخرین مدیر سیستم را نمی‌توان غیرفعال کرد.")
+                            store.set_user_active(target_id,
+                                                  not target["active"])
+                            msg = f'وضعیت {target["username"]} تغییر کرد.'
+                        elif path == "/users/role":
+                            if last_admin and form["role"] != "admin":
+                                raise ValueError(
+                                    "نقش آخرین مدیر سیستم را نمی‌توان کم کرد.")
+                            store.set_user_role(target_id, form["role"])
+                            msg = f'نقش {target["username"]} به‌روز شد.'
+                        else:
+                            store.set_user_password(target_id,
+                                                    form["password"])
+                            msg = f'رمز {target["username"]} تغییر کرد.'
+                    self._send(users_page(store, user, message=msg))
+                except (ValueError, KeyError) as exc:
+                    self._send(users_page(store, user, error=f"خطا: {exc}"),
+                               400)
             else:
                 self._send(_page("پیدا نشد", "<p>صفحه پیدا نشد.</p>"), 404)
         finally:

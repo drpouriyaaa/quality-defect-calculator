@@ -63,3 +63,29 @@ class TestAuth(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestUserManagement(unittest.TestCase):
+    def setUp(self):
+        self.store = Store(":memory:")
+        self.admin = self.store.create_user("admin", "admin-pass", "admin")
+        self.user = self.store.create_user("op1", "operator-pass", "inspector")
+
+    def test_change_role(self):
+        self.store.set_user_role(self.user, "quality")
+        roles = {u["username"]: u["role"] for u in self.store.list_users()}
+        self.assertEqual(roles["op1"], "quality")
+        with self.assertRaises(ValueError):
+            self.store.set_user_role(self.user, "superuser")
+
+    def test_reset_password_kills_sessions(self):
+        token = self.store.create_session(self.user)
+        self.store.set_user_password(self.user, "new-password")
+        self.assertIsNone(self.store.user_for_session(token))
+        self.assertIsNone(self.store.authenticate("op1", "operator-pass"))
+        self.assertIsNotNone(self.store.authenticate("op1", "new-password"))
+
+    def test_active_admin_count(self):
+        self.assertEqual(self.store.active_admin_count(), 1)
+        self.store.set_user_active(self.admin, False)
+        self.assertEqual(self.store.active_admin_count(), 0)

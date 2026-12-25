@@ -293,6 +293,29 @@ class Store:
                               (user_id,))
         self.conn.commit()
 
+    def set_user_role(self, user_id, role):
+        if role not in self.ROLES:
+            raise ValueError(f"role must be one of {self.ROLES}")
+        self.conn.execute("UPDATE users SET role = ? WHERE id = ?",
+                          (role, user_id))
+        self.conn.commit()
+
+    def set_user_password(self, user_id, password):
+        if len(password) < 8:
+            raise ValueError("password must be at least 8 characters")
+        self.conn.execute(
+            "UPDATE users SET password_hash = ? WHERE id = ?",
+            (self._hash_password(password), user_id))
+        # Force re-login everywhere with the new password.
+        self.conn.execute("DELETE FROM sessions WHERE user_id = ?",
+                          (user_id,))
+        self.conn.commit()
+
+    def active_admin_count(self):
+        return self.conn.execute(
+            "SELECT COUNT(*) FROM users WHERE role = 'admin' AND active = 1"
+        ).fetchone()[0]
+
     def authenticate(self, username, password):
         """Return the user dict on success, None on bad credentials."""
         row = self.conn.execute(
