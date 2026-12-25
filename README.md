@@ -11,7 +11,7 @@ track inspection data — so a quality manager can see, every morning,
 which line breached its PPM target, why, and where its corrective
 action stands.
 
-![Tests](https://img.shields.io/badge/tests-61%20passing-brightgreen)
+![Tests](https://img.shields.io/badge/tests-64%20passing-brightgreen)
 ![Python](https://img.shields.io/badge/python-3.12-blue)
 ![Dependencies](https://img.shields.io/badge/dependencies-none-success)
 ![License](https://img.shields.io/badge/license-proprietary-lightgrey)
@@ -54,6 +54,12 @@ cloud, data stays in one SQLite file that can be backed up by copying.
 - **Reports** — RTL Persian Excel workbook and a one-page Persian PDF
   with an embedded font and a hand-written Arabic-script shaping
   engine (no external libraries).
+- **AI quality assistant** — an offline expert engine that reads the
+  factory's own data and returns prioritized findings with corrective
+  actions (critical lines, out-of-control processes, top defects with
+  root-cause hints, weak Cpk, overdue NCRs/calibrations). Optionally
+  connects to any OpenAI-compatible LLM API (Groq/OpenRouter free
+  tiers, local Llama) for a narrative analysis.
 - **Bilingual UI** — Persian (RTL) and English (LTR), switchable in
   the navigation bar.
 - **Packaging** — PyInstaller desktop build for Windows and Linux with
@@ -85,7 +91,7 @@ python3 main.py --spc spc.html        # SPC p-chart report
 python3 main.py --aql 3000 2.5        # ISO 2859-1 sampling plan
 python3 main.py --excel report.xlsx   # Persian Excel report
 python3 main.py --pdf report.pdf      # Persian PDF report
-python3 -m unittest discover -s tests # 61 tests
+python3 -m unittest discover -s tests # 64 tests
 ```
 
 ## Engineering notes
@@ -115,12 +121,13 @@ store.py          SQLite: inspections, NCR/CAPA, users, calibration,
 dashboard.py      RTL dashboard HTML + interactive AQL calculator
 server.py         stdlib web app (auth, roles, all modules)
 i18n.py           Persian -> English UI translation, RTL/LTR switch
+ai_insights.py    offline expert insights + optional LLM narrative
 reports.py        Excel + PDF report generation
 persian_pdf.py    Arabic-script shaping + embedded-font PDF writer
 seed_demo.py      deterministic 30-day sales-demo dataset
 app.py            desktop entry point for packaged builds
 packaging/        PyInstaller spec + Inno Setup installer
-tests/            61 unit tests across every module
+tests/            64 unit tests across every module
 ```
 
 ## Roadmap

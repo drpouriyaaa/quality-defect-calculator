@@ -16,6 +16,7 @@ from urllib.parse import parse_qs, urlparse
 
 from dashboard import DEFECT_FA, LINE_FA, render_dashboard
 from main import build_report, load_inspection_log
+from ai_insights import collect_facts, expert_insights, llm_narrative
 from i18n import translate_html
 from store import Store
 
@@ -48,6 +49,7 @@ NAV = ('<nav style="background:#1e3a8a;padding:12px 24px">'
        '<a style="color:#fff;margin-left:18px;text-decoration:none" href="/calibration">کالیبراسیون</a>'
        '<a style="color:#fff;margin-left:18px;text-decoration:none" href="/audits">ممیزی‌ها</a>'
        '<a style="color:#fff;margin-left:18px;text-decoration:none" href="/users">مدیریت کاربران</a>'
+       '<a style="color:#fff;margin-left:18px;text-decoration:none" href="/ai">دستیار هوشمند</a>'
        '<a style="color:#fff;margin-left:18px;text-decoration:none" href="/lang/en">EN</a>'
        '<a style="color:#fff;margin-left:18px;text-decoration:none" href="/lang/fa">FA</a>'
        '<a style="color:#fff;text-decoration:none" href="/logout">خروج</a></nav>')
@@ -438,6 +440,44 @@ def users_page(store, current_user, message="", error=""):
 </div><button type="submit">ساختن کاربر</button></form></section>""")
 
 
+
+def ai_page(store):
+    facts = collect_facts(store)
+    findings = expert_insights(facts)
+    colors = {"critical": "#dc2626", "warning": "#d97706",
+              "info": "#2563eb", "ok": "#16a34a"}
+    labels = {"critical": "بحرانی", "warning": "هشدار",
+              "info": "تحلیل", "ok": "مطلوب"}
+    cards = "".join(
+        f'<div style="background:#fff;border:1px solid #e2e8f0;'
+        f'border-right:6px solid {colors[sev]};border-radius:10px;'
+        f'padding:16px;margin:12px 0">'
+        f'<strong style="color:{colors[sev]}">{labels[sev]}</strong> · '
+        f'<strong>{html.escape(title)}</strong>'
+        f'<p>{html.escape(detail)}</p>'
+        f'<p><strong>اقدام پیشنهادی:</strong> {html.escape(action)}</p></div>'
+        for sev, title, detail, action in findings)
+    narrative = ""
+    try:
+        text = llm_narrative(facts)
+    except Exception as exc:  # offline fallback keeps the page useful
+        text = None
+        narrative = (f'<p style="color:#b45309">تحلیل مدل زبانی در دسترس '
+                     f'نبود ({html.escape(str(exc))})؛ تحلیل آفلاین زیر '
+                     f'همچنان معتبر است.</p>')
+    if text:
+        narrative += (f'<div style="background:#eef6ff;border-radius:10px;'
+                      f'padding:16px;white-space:pre-wrap">{html.escape(text)}'
+                      f'</div>')
+    else:
+        narrative += ('<p style="color:#64748b">این تحلیل با موتور '
+                      'کارشناسی آفلاین کیفیت‌پرو ساخته شده و به اینترنت '
+                      'نیاز ندارد. برای تحلیل روایی با مدل زبانی، کلید '
+                      'رایگان Groq یا OpenRouter را در متغیر '
+                      'KEYFIATPRO_AI_API_KEY بگذارید.</p>')
+    return _page("دستیار هوشمند کیفیت",
+                "<h1>دستیار هوشمند کیفیت</h1>" + narrative + cards)
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):  # keep console clean
         pass
@@ -525,6 +565,10 @@ class Handler(BaseHTTPRequestHandler):
                 if self._require(store, "view") is None:
                     return
                 self._send(ncr_page(store))
+            elif path == "/ai":
+                if self._require(store, "view") is None:
+                    return
+                self._send(ai_page(store))
             elif path == "/users":
                 user = self._require(store, "admin")
                 if user is None:
