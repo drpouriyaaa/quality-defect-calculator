@@ -224,3 +224,5 @@ __marimo__/
 
 *.db
 __pycache__/
+
+!packaging/keyfiatpro.spec
