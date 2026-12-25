@@ -38,8 +38,8 @@ class TestReports(unittest.TestCase):
                   period="Period: 2026-11-20 to 2026-11-21")
         data = open(path, "rb").read()
         self.assertTrue(data.startswith(b"%PDF-1.4"))
-        self.assertIn(b"20,460", data)
-        self.assertIn(b"Paint_Shop", data)
+        self.assertIn(b"NotoSansArabic", data)
+        self.assertGreater(len(data), 100_000)
         self.assertIn(b"%%EOF", data)
 
 

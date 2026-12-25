@@ -10,7 +10,7 @@ a = Analysis(
     ["../app.py"],
     pathex=[".."],
     binaries=[],
-    datas=[("../inspection_log.csv", ".")],
+    datas=[("../inspection_log.csv", "."), ("../assets", "assets")],
     hiddenimports=[],
     hookspath=[],
     runtime_hooks=[],

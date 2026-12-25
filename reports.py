@@ -148,8 +148,80 @@ def _pdf_escape(text):
     return text.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
 
 
+STATUS_FA = {"OK": "مطلوب", "WARNING": "هشدار", "CRITICAL": "بحرانی"}
+
+
+def write_pdf_fa(path, overall, line_rows, pareto_rows, period=""):
+    """One-page A4 management summary in Persian with embedded font."""
+    from persian_pdf import PersianPDF
+
+    pdf = PersianPDF()
+    right = 547
+    y = 792
+    pdf.rect(0, 762, 595, 80, (0.12, 0.23, 0.54))
+    pdf.commands.append("1 1 1 rg")
+    pdf.text(right, y, "کیفیت‌پرو | گزارش تضمین و کنترل کیفیت", 18, bold=True)
+    pdf.commands.append("0 0 0 rg")
+    y = 736
+    if period:
+        pdf.text(right, y, period, 11)
+        y -= 24
+    pdf.text(right, y, "شاخص‌های کلیدی", 14, bold=True)
+    y -= 24
+    sigma = f"{overall['sigma']:.2f}" if overall["sigma"] else "-"
+    for label, value in [
+        ("PPM کلی", f"{overall['ppm']:,.0f}"),
+        ("DPMO", f"{overall['dpmo']:,.0f}"),
+        ("سطح سیگما", sigma),
+        ("بازده عبور اول FPY", f"{overall['fpy_pct']:.2f}%"),
+        ("نرخ عیب", f"{overall['defect_rate_pct']:.2f}%"),
+        ("بازرسی‌شده / معیوب",
+         f"{overall['inspected']:,} / {overall['defective']:,}"),
+    ]:
+        pdf.text(right, y, label, 11)
+        pdf.text(300, y, value, 11, bold=True, align="left")
+        y -= 20
+    y -= 10
+    pdf.text(right, y, "عملکرد خطوط تولید (PPM در برابر هدف)", 14, bold=True)
+    y -= 24
+    for r in line_rows:
+        name = LINE_FA.get(r["Line"], r["Line"])
+        pdf.text(right, y, name, 11)
+        pdf.text(300, y,
+                 f"{r['Actual_PPM']:,} / {r['Target_PPM']:,}  "
+                 f"{STATUS_FA.get(r['Status'], r['Status'])}",
+                 11, align="left")
+        y -= 20
+    y -= 10
+    pdf.text(right, y, "تحلیل پارتوی عیب‌ها", 14, bold=True)
+    y -= 24
+    for r in pareto_rows:
+        name = DEFECT_FA.get(r["defect"], r["defect"])
+        pdf.text(right, y, name, 11)
+        pdf.text(300, y,
+                 f"{r['count']}  {r['share_pct']:.1f}%  "
+                 f"تجمعی {r['cumulative_pct']:.1f}%",
+                 11, align="left")
+        y -= 20
+    pdf.save(path)
+
+
 def write_pdf(path, overall, line_rows, pareto_rows, period=""):
-    """One-page A4 management summary (Latin labels, real numbers)."""
+    """One-page A4 management summary; Persian when the font is bundled."""
+    try:
+        write_pdf_fa(path, overall, line_rows, pareto_rows, period)
+        return
+    except (OSError, KeyError, struct_error()):
+        pass
+    _write_pdf_latin(path, overall, line_rows, pareto_rows, period)
+
+
+def struct_error():
+    import struct
+    return struct.error
+
+
+def _write_pdf_latin(path, overall, line_rows, pareto_rows, period=""):
     lines = []
     y = 800
 
