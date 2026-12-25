@@ -16,6 +16,7 @@ from urllib.parse import parse_qs, urlparse
 
 from dashboard import DEFECT_FA, LINE_FA, render_dashboard
 from main import build_report, load_inspection_log
+from i18n import translate_html
 from store import Store
 
 DB_PATH = os.environ.get("QUALITY_DB", "quality.db")
@@ -47,6 +48,8 @@ NAV = ('<nav style="background:#1e3a8a;padding:12px 24px">'
        '<a style="color:#fff;margin-left:18px;text-decoration:none" href="/calibration">کالیبراسیون</a>'
        '<a style="color:#fff;margin-left:18px;text-decoration:none" href="/audits">ممیزی‌ها</a>'
        '<a style="color:#fff;margin-left:18px;text-decoration:none" href="/users">مدیریت کاربران</a>'
+       '<a style="color:#fff;margin-left:18px;text-decoration:none" href="/lang/en">EN</a>'
+       '<a style="color:#fff;margin-left:18px;text-decoration:none" href="/lang/fa">FA</a>'
        '<a style="color:#fff;text-decoration:none" href="/logout">خروج</a></nav>')
 
 ROLE_FA = {"admin": "مدیر سیستم", "quality": "کارشناس کیفیت",
@@ -439,7 +442,13 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):  # keep console clean
         pass
 
+    def _lang(self):
+        cookie = SimpleCookie(self.headers.get("Cookie", ""))
+        morsel = cookie.get("lang")
+        return morsel.value if morsel and morsel.value in ("fa", "en") else "fa"
+
     def _send(self, body, status=200, headers=None):
+        body = translate_html(body, self._lang())
         data = body.encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -486,7 +495,12 @@ class Handler(BaseHTTPRequestHandler):
         path = urlparse(self.path).path
         store = Store(DB_PATH)
         try:
-            if path == "/login":
+            if path in ("/lang/en", "/lang/fa"):
+                lang = path.rsplit("/", 1)[1]
+                self._redirect("/", {
+                    "Set-Cookie": f"lang={lang}; Path=/; SameSite=Lax; "
+                                  "Max-Age=31536000"})
+            elif path == "/login":
                 self._send(login_page())
             elif path == "/logout":
                 store.delete_session(self._session_token())
@@ -546,7 +560,12 @@ class Handler(BaseHTTPRequestHandler):
         form = self._form()
         store = Store(DB_PATH)
         try:
-            if path == "/login":
+            if path in ("/lang/en", "/lang/fa"):
+                lang = path.rsplit("/", 1)[1]
+                self._redirect("/", {
+                    "Set-Cookie": f"lang={lang}; Path=/; SameSite=Lax; "
+                                  "Max-Age=31536000"})
+            elif path == "/login":
                 user = store.authenticate(form.get("username", ""),
                                           form.get("password", ""))
                 if user is None:
