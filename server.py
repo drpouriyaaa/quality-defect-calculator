@@ -18,7 +18,7 @@ from dashboard import DEFECT_FA, LINE_FA, render_dashboard
 from main import build_report, load_inspection_log
 from store import Store
 
-DB_PATH = "quality.db"
+DB_PATH = os.environ.get("QUALITY_DB", "quality.db")
 STATUS_FA = {
     "open": "باز", "under_review": "در بررسی",
     "capa_in_progress": "اقدام اصلاحی در جریان",
